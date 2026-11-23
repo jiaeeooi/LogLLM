@@ -4,12 +4,166 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.metrics import silhouette_score
 import umap
+import ast
+import re
+from sklearn.metrics import pairwise_distances
+from tqdm.auto import tqdm
 
 DATASETS = ["BGL", "Liberty"]
 ENCODERS = ["author", "reproduced", "bert", "sbert", "bge", "qwen"]
 EMBEDDINGS = ["encoder", "projector"]
 
 RANDOM_SEED = 42
+
+### New
+TRAIN_PATHS = {
+    "BGL": "/content/drive/MyDrive/LogLLM/BGL/bgl_train.csv",
+    "Liberty": "/content/drive/MyDrive/LogLLM/Liberty/train.csv"
+}
+
+DELIMITER = " ;-; "
+N_BOOTSTRAP = 5000
+
+patterns = [
+    r'True',
+    r'true',
+    r'False',
+    r'false',
+    r'\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b',
+    r'\b(Mon|Monday|Tue|Tuesday|Wed|Wednesday|Thu|Thursday|Fri|Friday|Sat|Saturday|Sun|Sunday)\b',
+    r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})\s+\b',
+    r'\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d{1,5})?',
+    r'([0-9A-Fa-f]{2}:){11}[0-9A-Fa-f]{2}',
+    r'([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}',
+    r'[a-zA-Z0-9]*[:\.]*([/\\]+[^/\\\s\[\]]+)+[/\\]*',
+    r'\b[0-9a-fA-F]{8}\b',
+    r'\b[0-9a-fA-F]{10}\b',
+    r'(\w+[\w\.]*)@(\w+[\w\.]*)\-(\w+[\w\.]*)',
+    r'(\w+[\w\.]*)@(\w+[\w\.]*)',
+    r'[a-zA-Z\.\:\-\_]*\d[a-zA-Z0-9\.\:\-\_]*',
+]
+
+combined_pattern = '|'.join(patterns)
+
+def replace_patterns(text):
+    text = re.sub(r'[\.]{3,}', '.. ', text)
+    text = re.sub(combined_pattern, '<*>', text)
+    return text
+
+def load_training_messages(dataset_name):
+    train_path = TRAIN_PATHS[dataset_name]
+    df = pd.read_csv(train_path)
+
+    required_columns = {"Content", "item_Label"}
+    missing_columns = required_columns - set(df.columns)
+    if missing_columns:
+        raise ValueError(f"{dataset_name} training CSV is missing columns: {missing_columns}")
+
+    train_messages = []
+
+    for window_id, row in tqdm(df.iterrows(), total=len(df), desc=f"Processing {dataset_name} training data"):
+        window_logs = str(row["Content"]).split(DELIMITER)
+        item_labels = ast.literal_eval(row["item_Label"])
+        item_labels = [int(label) for label in item_labels]
+
+        if len(window_logs) != len(item_labels):
+            raise ValueError(f"{dataset_name}, window {window_id}: {len(window_logs)} logs but {len(item_labels)} labels.")
+
+        for log in window_logs:
+            normalized_log = replace_patterns(log)
+            train_messages.append(normalized_log)
+
+    train_messages = set(train_messages)
+
+    print(f"\n{dataset_name} training data:")
+    print(f"  Unique normalized messages: {len(train_messages):,}")
+
+    return train_messages
+
+def split_seen_unseen(X, y, content, train_messages):
+    seen_mask = np.array([message in train_messages for message in content])
+    unseen_mask = ~seen_mask
+
+    groups = {
+        "all": {
+            "X": X,
+            "y": y
+        },
+        "seen": {
+            "X": X[seen_mask],
+            "y": y[seen_mask]
+        },
+        "unseen": {
+            "X": X[unseen_mask],
+            "y": y[unseen_mask]
+        }
+    }
+
+    print("\nSeen vs unseen message distribution:")
+
+    for group_name, group_data in groups.items():
+        group_y = group_data["y"]
+
+        normal_count = np.sum(group_y == 0)
+        anomaly_count = np.sum(group_y == 1)
+
+        print(
+            f"  {group_name.capitalize():8s}: "
+            f"{len(group_y):5d} messages | "
+            f"Normal: {normal_count:5d} | "
+            f"Anomalous: {anomaly_count:5d}"
+        )
+
+    return groups, seen_mask, unseen_mask
+
+def bootstrap_silhouette(distance_matrix, y, n_bootstrap=N_BOOTSTRAP, seed=RANDOM_SEED):
+    unique_labels, counts = np.unique(y, return_counts=True)
+
+    if len(unique_labels) < 2 or np.min(counts) < 2:
+        return {
+            "silhouette": np.nan,
+            "bootstrap_mean": np.nan,
+            "bootstrap_std": np.nan,
+            "ci_lower": np.nan,
+            "ci_upper": np.nan
+        }
+
+    # Original silhouette score
+    original_score = silhouette_score(distance_matrix, y, metric="precomputed")
+
+    rng = np.random.default_rng(seed)
+
+    # Indices for each class
+    class_indices = {label: np.where(y == label)[0] for label in unique_labels}
+
+    bootstrap_scores = []
+
+    for _ in range(n_bootstrap):
+        sampled_indices = []
+
+        # Stratified sampling with replacement
+        for label in unique_labels:
+            indices = class_indices[label]
+            sampled = rng.choice(indices, size=len(indices), replace=True)
+            sampled_indices.append(sampled)
+
+        sampled_indices = np.concatenate(sampled_indices)
+        sampled_labels = y[sampled_indices]
+        sampled_distances = distance_matrix[np.ix_(sampled_indices, sampled_indices)]
+        score = silhouette_score(sampled_distances, sampled_labels, metric="precomputed")
+
+        bootstrap_scores.append(score)
+
+    bootstrap_scores = np.asarray(bootstrap_scores)
+
+    return {
+        "silhouette": original_score,
+        "bootstrap_mean": np.mean(bootstrap_scores),
+        "bootstrap_std": np.std(bootstrap_scores, ddof=1),
+        "ci_lower": np.percentile(bootstrap_scores, 2.5),
+        "ci_upper": np.percentile(bootstrap_scores, 97.5)
+    }
+###
 
 def load_embeddings(dataset_name, encoder_name, embedding):
     data_dir = Path(f"/content/drive/MyDrive/LogLLM/{dataset_name}/representation_analysis")
@@ -178,7 +332,8 @@ def calculate_cosine_similarity(X, y):
 
     return results
 
-# Silhouette score
+'''
+# Silhouette score (OLD)
 def calculate_silhouette(X, y):
     unique_labels, counts = np.unique(y, return_counts=True)
     if len(unique_labels) < 2 or np.min(counts) < 2:
@@ -192,6 +347,7 @@ def calculate_silhouette(X, y):
     )
 
     return score
+'''
 
 # UMAP visualization
 def generate_umap(X, y, content, dataset_name, encoder_name, embedding, output_dir):
@@ -242,7 +398,7 @@ def generate_umap(X, y, content, dataset_name, encoder_name, embedding, output_d
     return X_umap
 
 # Run all analyses
-def run_analysis(dataset_name, datasets):
+def run_analysis(dataset_name, datasets, train_messages):
     results = []
     output_dir = Path(f"/content/drive/MyDrive/LogLLM/{dataset_name}/representation_analysis")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -270,9 +426,47 @@ def run_analysis(dataset_name, datasets):
             # Cosine similarity
             cosine_results = calculate_cosine_similarity(X, y)
 
-            # Silhouette score
+            '''
+            # Silhouette score (OLD)
             silhouette = calculate_silhouette(X, y)
             print(f"Silhouette score: {silhouette:.4f}")
+            '''
+            # New silhouette 
+            groups, seen_mask, unseen_mask = split_seen_unseen(X, y, content, train_messages)
+            print("\nCalculating cosine distance matrix...")
+            distance_matrix = pairwise_distances(X, metric="cosine").astype(np.float32)
+            silhouette_results = {}
+
+            for group_name, group_data in groups.items():
+                group_y = group_data["y"]
+
+                # Obtain indices belonging to this group
+                if group_name == "all":
+                    group_indices = np.arange(len(y))
+                elif group_name == "seen":
+                    group_indices = np.where(seen_mask)[0]
+                else:
+                    group_indices = np.where(unseen_mask)[0]
+
+                group_distances = distance_matrix[np.ix_(group_indices, group_indices)]
+
+                print(f"\n{group_name.upper()} messages:")
+
+                bootstrap_result = bootstrap_silhouette(
+                    group_distances,
+                    group_y,
+                    n_bootstrap=N_BOOTSTRAP,
+                    seed=RANDOM_SEED
+                )
+
+                silhouette_results[group_name] = bootstrap_result
+
+                print(f"  Silhouette: {bootstrap_result['silhouette']:.4f}")
+                print(f"  Bootstrap mean: {bootstrap_result['bootstrap_mean']:.4f}")
+                print(f"  Bootstrap std: {bootstrap_result['bootstrap_std']:.4f}")
+                print(f"  95% CI: [{bootstrap_result['ci_lower']:.4f}, {bootstrap_result['ci_upper']:.4f}]")
+
+            del distance_matrix
 
             # UMAP
             X_umap = generate_umap(X, y, content, dataset_name, encoder_name, embedding, output_dir)
@@ -286,8 +480,21 @@ def run_analysis(dataset_name, datasets):
                 "num_samples": len(X),
                 "num_normal": int(np.sum(y == 0)),
                 "num_anomalous": int(np.sum(y == 1)),
-                "silhouette_cosine": silhouette
+                #"silhouette_cosine": silhouette
+                "silhouette_cosine": silhouette_results["all"]["silhouette"],
+                "num_seen": len(groups["seen"]["y"]),
+                "num_seen_normal": int(np.sum(groups["seen"]["y"] == 0)),
+                "num_seen_anomalous": int(np.sum(groups["seen"]["y"] == 1)),
+
+                "num_unseen": len(groups["unseen"]["y"]),
+                "num_unseen_normal": int(np.sum(groups["unseen"]["y"] == 0)),
+                "num_unseen_anomalous": int(np.sum(groups["unseen"]["y"] == 1))
             }
+
+            for group_name, result in silhouette_results.items():
+                for metric_name, value in result.items():
+                    metrics[f"{group_name}_{metric_name}"] = value
+
             metrics.update(norm_results)
             metrics.update(cosine_results)
 
@@ -316,9 +523,11 @@ def main():
         print("#" * 80)
 
         datasets = {}
+        train_messages = load_training_messages(dataset_name) # new
 
         validate_embeddings(dataset_name, datasets) # Load and validate all 12 embeddings for this dataset
-        results_df = run_analysis(dataset_name, datasets) # Run analysis
+        #results_df = run_analysis(dataset_name, datasets) 
+        results_df = run_analysis(dataset_name, datasets, train_messages)
         all_results.append(results_df)
 
         del datasets

@@ -469,7 +469,7 @@ def run_analysis(dataset_name, datasets, train_messages):
             del distance_matrix
 
             # UMAP
-            X_umap = generate_umap(X, y, content, dataset_name, encoder_name, embedding, output_dir)
+            # X_umap = generate_umap(X, y, content, dataset_name, encoder_name, embedding, output_dir)
 
             # Store results
             metrics = {

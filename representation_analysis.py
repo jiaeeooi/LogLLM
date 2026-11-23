@@ -253,6 +253,13 @@ def calculate_norms(X, y):
 
     return norms, results
 
+# newer: mean centering
+def mean_center_embeddings(X):
+    mean_embedding = np.mean(X, axis=0)
+    X_centered = X - mean_embedding
+
+    return X_centered, mean_embedding
+
 '''
 def plot_norms(norms, y, dataset_name, encoder_name, embedding, output_dir):
     plt.figure(figsize=(7, 5))
@@ -426,6 +433,30 @@ def run_analysis(dataset_name, datasets, train_messages):
             # Cosine similarity
             cosine_results = calculate_cosine_similarity(X, y)
 
+            # newer: mean centering
+            centered_norm_results = {}
+            centered_cosine_results = {}
+
+            if embedding == "projector":
+                X_centered, mean_embedding = mean_center_embeddings(X)
+
+                # Norms after mean-centering
+                _, centered_norm_results = calculate_norms(X_centered, y)
+
+                # Cosine similarities after mean-centering
+                centered_cosine_results = calculate_cosine_similarity(X_centered, y)
+
+                print("\nMean-centering analysis:")
+                print(f"  Mean vector norm: {np.linalg.norm(mean_embedding):.4f}")
+                print(
+                    f"  Original overall mean norm: "
+                    f"{norm_results['overall_norm_mean']:.4f}"
+                )
+                print(
+                    f"  Centered overall mean norm: "
+                    f"{centered_norm_results['overall_norm_mean']:.4f}"
+                )
+
             '''
             # Silhouette score (OLD)
             silhouette = calculate_silhouette(X, y)
@@ -497,6 +528,17 @@ def run_analysis(dataset_name, datasets, train_messages):
 
             metrics.update(norm_results)
             metrics.update(cosine_results)
+
+            # Store mean-centered results (only available for projector embeddings)
+            metrics.update({
+                f"centered_{key}": value
+                for key, value in centered_norm_results.items()
+            })
+
+            metrics.update({
+                f"centered_{key}": value
+                for key, value in centered_cosine_results.items()
+            })
 
             results.append(metrics)
 

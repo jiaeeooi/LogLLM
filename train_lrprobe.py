@@ -196,7 +196,7 @@ for encoder_name in ENCODERS:
         f"{int(np.sum(y_pred == POSITIVE_LABEL))} / {len(y_pred)}"
     )
 
-# COMPARISON TABLE
+# Comparison Table
 results_df = pd.DataFrame(results)
 
 metric_columns = ["ROC_AUC", "PR_AUC_AP", "F1", "Precision", "Recall", "Accuracy"]
@@ -226,10 +226,7 @@ results_df.to_csv(output_csv, index=False)
 
 print(f"\nResults saved to:\n{output_csv}")
 
-# -----------------------------------------------
-# STRATIFIED PAIRED BOOTSTRAP
-# -----------------------------------------------
-
+# Stratified Paired Bootstrap
 N_BOOTSTRAP = 5000
 BOOTSTRAP_SEED = 123
 
@@ -273,11 +270,7 @@ for i in range(N_BOOTSTRAP):
 
 print(f"\nCompleted {N_BOOTSTRAP} bootstrap iterations.")
 
-
-# -----------------------------------------------
-# 95% CONFIDENCE INTERVALS FOR EACH ENCODER
-# -----------------------------------------------
-
+# 95% Confidence intervals
 ci_results = []
 for encoder_name in ENCODERS:
     for metric in BOOTSTRAP_METRICS:
@@ -319,10 +312,7 @@ ci_df.to_csv(ci_output, index=False)
 
 print(f"\nConfidence intervals saved to:\n{ci_output}")
 
-# -----------------------------------------------
-# PAIRED BOOTSTRAP: DIFFERENCES BETWEEN ENCODERS
-# -----------------------------------------------
-
+# Paired Bootstrap: Differences Between Encoders
 # Comparisons of interest
 COMPARISONS = [
     ("bge", "sbert"),

@@ -4,16 +4,11 @@ import torch
 import torch.nn.functional as F
 from pathlib import Path
 
-# ============================================================
-# Configuration
-# ============================================================
-
 DATASETS = ["BGL", "Liberty"]
 ENCODERS = ["author", "reproduced", "bert", "sbert", "bge", "qwen"]
 
 BASE_DIR = Path("/content/drive/MyDrive/LogLLM")
 
-# Initial-run projector checkpoint locations
 PROJECTOR_PATHS = {
     "author": lambda dataset: (
         Path(__file__).parent / f"ft_model_{dataset}" / "projector.pt"
@@ -34,10 +29,6 @@ PROJECTOR_PATHS = {
         BASE_DIR / "results" / f"ft_model_{dataset}_qwen" / "projector.pt"
     )
 }
-
-# ============================================================
-# Main processing
-# ============================================================
 
 def process_embeddings(dataset, encoder_name):
 
@@ -70,10 +61,6 @@ def process_embeddings(dataset, encoder_name):
     if not projector_path.exists():
         raise FileNotFoundError(f"Missing projector checkpoint: {projector_path}")
 
-    # --------------------------------------------------------
-    # 1. Load existing encoder embeddings
-    # --------------------------------------------------------
-
     data = np.load(input_path)
 
     embeddings = torch.tensor(
@@ -85,10 +72,6 @@ def process_embeddings(dataset, encoder_name):
     content = data["content"]
 
     print(f"Input embedding shape: {embeddings.shape}")
-
-    # --------------------------------------------------------
-    # 2. Load trained projector
-    # --------------------------------------------------------
 
     projector_state = torch.load(
         projector_path,
@@ -113,10 +96,6 @@ def process_embeddings(dataset, encoder_name):
     print(f"Projector dimensions: {input_dim} -> {output_dim}")
     print(f"Bias exists: {projector.bias is not None}")
 
-    # --------------------------------------------------------
-    # 3. Apply projector WITHOUT bias
-    # --------------------------------------------------------
-
     with torch.no_grad():
         embeddings_no_bias = F.linear(
             embeddings,
@@ -128,10 +107,6 @@ def process_embeddings(dataset, encoder_name):
 
     print(f"Output embedding shape: {embeddings_no_bias.shape}")
 
-    # --------------------------------------------------------
-    # 4. Save embeddings
-    # --------------------------------------------------------
-
     np.savez_compressed(
         output_path,
         embeddings=embeddings_no_bias,
@@ -140,10 +115,6 @@ def process_embeddings(dataset, encoder_name):
     )
 
     print(f"Saved to: {output_path}")
-
-    # --------------------------------------------------------
-    # 5. Verify output
-    # --------------------------------------------------------
 
     # Confirm that adding the bias reconstructs the original
     with torch.no_grad():
@@ -166,10 +137,6 @@ def process_embeddings(dataset, encoder_name):
     )
 
     print("Completed successfully.")
-
-# ============================================================
-# Run all datasets and encoders
-# ============================================================
 
 for dataset in DATASETS:
     for encoder_name in ENCODERS:
